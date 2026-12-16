@@ -66,11 +66,15 @@ corruptos, libros cifrados o `.xlsb`.
 ```powershell
 vba dev .          # abre y vigila Excel existente
 vba dev . -Once    # sincroniza una vez y termina
-vba dev . -Clave "TU_CLAVE"  # introduce automaticamente la clave del proyecto VBA
+vba dev . -Clave "TU_CLAVE"  # introduce esta clave en el dialogo de Excel
 vba dev clave:TU_CLAVE .     # forma corta equivalente
 vba new .          # crea estructura, Ribbon inicial y abre Excel para dev
 vba new . -Once    # crea libro nuevo y termina
 ```
+
+Sin `-Clave`, `vba dev` prueba la variable `$script:DefaultVbaPassword` definida en
+`tools/VbaDev.psm1`. Todos los clones usan ese mismo valor predeterminado. Si falla,
+Excel queda listo para escribir la clave manualmente.
 
 `vba new .` se ejecuta en una carpeta vacía. Prepara `excel/`, `src/` con sus carpetas VBA y `src/custom-ui/` con XML inicial, `_rels/` e `images/`; agrega la pestaña **Excel negocios**, con grupos de texto VBA, Custom UI y Proyecto, y después inicia `dev` con Excel abierto.
 
@@ -139,8 +143,10 @@ No ejecutes ambos a la vez. Detén primero con `Ctrl+C`.
 | Acceso VBA denegado | Activa permiso de Centro de confianza |
 
 `-Clave` es opcional y solo sirve para la contraseña del **proyecto VBA**. Sin ella,
-Excel sigue pidiéndola en su ventana. La clave escrita en el comando queda en el
-historial de la consola; no se guarda en `.vba/`.
+`-Clave` tiene prioridad sobre `$script:DefaultVbaPassword`. Sin `-Clave`, `vba dev` prueba
+el valor compartido definido en `tools/VbaDev.psm1`; si falla, Excel sigue pidiéndola en su
+ventana. La clave escrita con `-Clave` queda en el historial de la consola; no se guarda en
+`.vba/`.
 
 ## Respaldos
 
