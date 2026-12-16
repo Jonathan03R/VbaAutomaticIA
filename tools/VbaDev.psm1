@@ -1,5 +1,6 @@
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
+$script:DefaultVbaPassword = ',}vkq6V\@X2C+8YGp?{+s'
 $script:Utf8 = New-Object Text.UTF8Encoding($false, $true)
 $script:Ansi = [Text.Encoding]::GetEncoding(
     [Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage,
@@ -716,7 +717,22 @@ function Complete-VbaPasswordEntry($Entry) {
     }
 }
 
-function Unlock-VbaProject($Excel, $Project, [int] $TimeoutSeconds = 300, [string] $Clave) {
+function Get-DefaultVbaPassword {
+    return $script:DefaultVbaPassword
+}
+
+function Test-VbaProjectUnlocked($Project, [int] $TimeoutSeconds = 3) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+        try {
+            if ([int]$Project.Protection -eq 0 -and $Project.VBComponents.Count -ge 0) { return $true }
+        } catch { }
+        Start-Sleep -Milliseconds 250
+    }
+    return $false
+}
+
+function Unlock-VbaProject($Excel, $Project, [int] $TimeoutSeconds = 300, [string] $Clave, [string] $ClavePredeterminada) {
     if ([int]$Project.Protection -eq 0) { return }
     $vbe = $Excel.VBE
     $wasVisible = $vbe.MainWindow.Visible
@@ -729,7 +745,10 @@ function Unlock-VbaProject($Excel, $Project, [int] $TimeoutSeconds = 300, [strin
     if (-not $command -or -not $command.Enabled) {
         throw 'No se pudo abrir el dialogo VBA. En Excel pulsa Alt+F11, abre tu proyecto, introduce su contrasena y vuelve a ejecutar el comando.'
     }
-    if ([string]::IsNullOrEmpty($Clave)) {
+    $usarClavePredeterminada = [string]::IsNullOrEmpty($Clave) -and -not [string]::IsNullOrEmpty($ClavePredeterminada)
+    if ($usarClavePredeterminada) {
+        Write-Host 'Proyecto VBA protegido. Probando clave predeterminada; si falla, Excel pedira la clave manual.' -ForegroundColor Yellow
+    } elseif ([string]::IsNullOrEmpty($Clave)) {
         Write-Host 'Proyecto VBA protegido. Introduce su contrasena en la ventana de Excel.' -ForegroundColor Yellow
         Write-Host 'Si aparecen las propiedades del proyecto, cierra ese cuadro para continuar.' -ForegroundColor Yellow
     } else {
@@ -739,8 +758,13 @@ function Unlock-VbaProject($Excel, $Project, [int] $TimeoutSeconds = 300, [strin
     $entry = $null
     try {
         if (-not [string]::IsNullOrEmpty($Clave)) { $entry = Start-VbaPasswordEntry $Excel $Clave }
+        elseif ($usarClavePredeterminada) { $entry = Start-VbaPasswordEntry $Excel $ClavePredeterminada }
         $command.Execute()
-        Complete-VbaPasswordEntry $entry
+        try { Complete-VbaPasswordEntry $entry }
+        catch {
+            if (-not $usarClavePredeterminada) { throw }
+            Write-Host 'No se pudo confirmar el intento automatico. Continúa en la ventana de Excel.' -ForegroundColor Yellow
+        }
         $entry = $null
     } finally {
         if ($entry) {
@@ -748,13 +772,16 @@ function Unlock-VbaProject($Excel, $Project, [int] $TimeoutSeconds = 300, [strin
             $entry.Runspace.Dispose()
         }
     }
+    if ($usarClavePredeterminada -and -not (Test-VbaProjectUnlocked $Project)) {
+        Write-Host 'La clave predeterminada no funciono. Cierra el aviso de Excel si aparece e introduce la clave en la ventana VBA.' -ForegroundColor Yellow
+    }
     # Execute may return while the password dialog is still open.
     Wait-VbaProjectAccess $Project -TimeoutSeconds $TimeoutSeconds
     $vbe.MainWindow.Visible = $wasVisible
     Write-Host 'Proyecto VBA desbloqueado. Continuando sincronizacion.' -ForegroundColor Green
 }
 
-function Get-VbaAccessibleProject($Excel, $Book, [string] $Clave) {
+function Get-VbaAccessibleProject($Excel, $Book, [string] $Clave, [string] $ClavePredeterminada) {
     try {
         $project = $Book.VBProject
         $null = $project.Protection
@@ -763,7 +790,7 @@ function Get-VbaAccessibleProject($Excel, $Book, [string] $Clave) {
     }
     if ([int]$project.Protection -ne 0) {
         $Book.Activate()
-        Unlock-VbaProject $Excel $project -Clave $Clave
+        Unlock-VbaProject $Excel $project -Clave $Clave -ClavePredeterminada $ClavePredeterminada
     }
     try { $null = $project.VBComponents.Count }
     catch { throw 'No se pudieron leer los modulos VBA. Comprueba que el proyecto este desbloqueado y que Excel permita acceder al modelo de objetos VBA.' }
@@ -815,7 +842,9 @@ function Connect-VbaWorkbook([string] $Path, [switch] $Visible, [string] $Clave)
         }
         if ($book.ReadOnly) { throw 'Workbook is read-only or open in another Excel instance. Close that copy and retry.' }
         $keepOpenOnError = $true
-        $project = Get-VbaAccessibleProject $excel $book -Clave $Clave
+        $clavePredeterminada = $null
+        if ([string]::IsNullOrEmpty($Clave)) { $clavePredeterminada = Get-DefaultVbaPassword }
+        $project = Get-VbaAccessibleProject $excel $book -Clave $Clave -ClavePredeterminada $clavePredeterminada
         if ($Visible) { $excel.Visible = $true }
         elseif ($owned) { $excel.Visible = $false }
         return @{ Excel = $excel; Book = $book; Project = $project; Owned = $owned }
