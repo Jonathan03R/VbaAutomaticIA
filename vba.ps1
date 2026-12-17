@@ -6,6 +6,7 @@ param(
     [Parameter(Position = 1)]
     [string] $Path = '.',
     [switch] $Once,
+    [switch] $Compilar,
     [string] $Clave,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]] $ExtraArgs
@@ -21,11 +22,13 @@ if ($Path -match '^clave:(.*)$') {
     throw 'Argumentos adicionales no reconocidos.'
 }
 if ($Command -eq 'ui' -and -not [string]::IsNullOrEmpty($Clave)) { throw 'La clave solo se admite con vba dev o vba new.' }
+if ($Command -eq 'ui' -and $Compilar) { throw '-Compilar solo se admite con vba dev o vba new.' }
 if ($PSBoundParameters.ContainsKey('Clave') -and [string]::IsNullOrEmpty($Clave)) { throw 'La clave no puede estar vacia.' }
 # Excel's active-object API is available in Windows PowerShell's .NET Framework.
 if ($PSVersionTable.PSVersion.Major -ge 6) {
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, $Command, $Path)
     if ($Once) { $arguments += '-Once' }
+    if ($Compilar) { $arguments += '-Compilar' }
     if (-not [string]::IsNullOrEmpty($Clave)) { $arguments += @('-Clave', $Clave) }
     & powershell.exe @arguments
     exit $LASTEXITCODE
@@ -39,7 +42,7 @@ try {
     if ($Command -eq 'ui') {
         Start-CustomUiProject -Path $Path -Once:$Once
     } else {
-        Start-VbaProject -Path $Path -Once:$Once -Clave $Clave
+        Start-VbaProject -Path $Path -Once:$Once -Clave $Clave -Compilar:$Compilar
     }
 } catch {
     Write-Host ("ERROR: " + $_.Exception.Message) -ForegroundColor Red

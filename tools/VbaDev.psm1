@@ -894,8 +894,9 @@ function Get-VbaWorkbookStatus($Connection, [string] $Path) {
 }
 
 function Should-CloseVbaOnExit([bool] $Once, [bool] $Started) {
-    # El usuario espera que Ctrl+C cierre el libro, igual que una ejecución única.
-    return $true
+    # Keep Excel available for diagnosis if the initial synchronization failed.
+    # Successful sessions still save/close on Ctrl+C or after -Once.
+    return $Started
 }
 
 function Disconnect-VbaWorkbook($Connection, [switch] $Close, [switch] $Save) {
@@ -958,7 +959,7 @@ function Complete-VbaProjectCompilation($Excel, $Project) {
 }
 
 function Sync-VbaProject($Connection, [string] $SourceRoot, [string] $StatePath, [switch] $Flat, [bool] $Backups = $false,
-    [ValidateSet('Auto', 'Push', 'Pull')] [string] $Direction = 'Auto', [switch] $Bidirectional) {
+    [ValidateSet('Auto', 'Push', 'Pull')] [string] $Direction = 'Auto', [switch] $Bidirectional, [switch] $Compilar) {
     $stage = New-VbaTemp
     $sourceStage = New-VbaTemp
     $events = $Connection.Excel.EnableEvents
@@ -1037,7 +1038,9 @@ function Sync-VbaProject($Connection, [string] $SourceRoot, [string] $StatePath,
                         Import-VbaComponent $Connection.Project $action.Name $sourceStage $sourceMap[$action.Name]
                     }
                 }
-                Complete-VbaProjectCompilation $Connection.Excel $Connection.Project
+                # Development must allow saving work in progress, including VBA
+                # with unresolved procedures. Native Compile can also block on a dialog.
+                if ($Compilar) { Complete-VbaProjectCompilation $Connection.Excel $Connection.Project }
                 $Connection.Book.Save()
                 if (-not $Connection.Book.Saved) { throw 'Excel did not save the workbook.' }
             } catch {
@@ -1148,7 +1151,7 @@ function Move-VbaWorkbookToExcel([string] $Workbook, [string] $Root, [string] $C
 }
 
 function Start-VbaProject([string] $Path, [switch] $Once, [string] $SourceRoot, [switch] $Flat,
-    [ValidateSet('Auto', 'Push', 'Pull')] [string] $Direction = 'Auto', [string] $Clave) {
+    [ValidateSet('Auto', 'Push', 'Pull')] [string] $Direction = 'Auto', [string] $Clave, [switch] $Compilar) {
     $pathInfo = Get-Item -LiteralPath $Path
     if ($pathInfo.PSIsContainer) {
         $root = $pathInfo.FullName
@@ -1214,7 +1217,7 @@ function Start-VbaProject([string] $Path, [switch] $Once, [string] $SourceRoot, 
         $sessionLock = Acquire-VbaSessionLock $meta 'dev'
         $workbook = Move-VbaWorkbookToExcel $workbook $root $configPath $layoutConfig
         $connection = Connect-VbaWorkbook $workbook -Visible:(-not $Once) -Clave $Clave
-        Sync-VbaProject $connection $SourceRoot $statePath -Flat:$Flat -Backups:$Backups -Direction $Direction
+        Sync-VbaProject $connection $SourceRoot $statePath -Flat:$Flat -Backups:$Backups -Direction $Direction -Compilar:$Compilar
         Write-VbaText $configPath (@{
             Workbook = $workbook.Substring($root.TrimEnd('\').Length + 1)
             Source = $SourceRoot.Substring($root.TrimEnd('\').Length + 1)
@@ -1223,7 +1226,8 @@ function Start-VbaProject([string] $Path, [switch] $Once, [string] $SourceRoot, 
         } | ConvertTo-Json)
         $started = $true
         if ($Once) { return }
-        Write-Host "Editing: $SourceRoot`nSave files to update Excel. Ctrl+C stops watching; Excel stays open.`nCerrar el libro tambien detiene la sincronizacion." -ForegroundColor Yellow
+        Write-Host "Editing: $SourceRoot`nSave files to update Excel. Ctrl+C guarda y cierra el libro.`nCerrar el libro tambien detiene la sincronizacion." -ForegroundColor Yellow
+        if (-not $Compilar) { Write-Host 'Compilacion automatica desactivada. Puedes corregir el VBA mientras Excel sigue abierto; usa -Compilar para exigir compilacion.' -ForegroundColor Yellow }
         $lastSource = Get-VbaFingerprint (Read-VbaState $statePath).Source
         $lastBookWrite = (Get-Item -LiteralPath $workbook).LastWriteTimeUtc.Ticks
         $lastError = ''
@@ -1251,7 +1255,7 @@ function Start-VbaProject([string] $Path, [switch] $Once, [string] $SourceRoot, 
                     Start-Sleep -Milliseconds 250
                     $stable = Get-VbaFingerprint (Get-VbaSnapshot $SourceRoot)
                     if ($stable -ne $currentSource) { continue }
-                    Sync-VbaProject $connection $SourceRoot $statePath -Flat:$Flat -Bidirectional
+                    Sync-VbaProject $connection $SourceRoot $statePath -Flat:$Flat -Bidirectional -Compilar:$Compilar
                     $lastSource = Get-VbaFingerprint (Read-VbaState $statePath).Source
                     $lastBookWrite = (Get-Item -LiteralPath $workbook).LastWriteTimeUtc.Ticks
                     $lastError = ''
@@ -1269,6 +1273,10 @@ function Start-VbaProject([string] $Path, [switch] $Once, [string] $SourceRoot, 
             }
         }
     } finally {
+        if ($connection -and -not $started -and -not $workbookClosed) {
+            try { $connection.Excel.Visible = $true } catch { }
+            Write-Warning 'La sincronizacion inicial fallo. Excel queda abierto para revisar el proyecto y continuar trabajando.'
+        }
         $closeOwnedBook = $connection -and $connection.Owned -and (-not $workbookClosed) -and (Should-CloseVbaOnExit $Once $started)
         Disconnect-VbaWorkbook $connection -Close:$closeOwnedBook -Save:$started
         Release-VbaSessionLock $sessionLock

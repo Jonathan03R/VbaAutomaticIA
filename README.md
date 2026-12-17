@@ -50,6 +50,12 @@ Excel guarda código → src recibe cambio
 
 Si ambos cambian mismo archivo, `src` gana.
 
+La sincronizacion guarda el codigo sin exigir que todo el proyecto VBA compile.
+Puedes abrir Excel y seguir editando aunque haya procedimientos pendientes o errores
+de compilacion. Las macros afectadas requieren corregir esos errores para ejecutarse.
+Si quieres exigir compilacion antes de guardar cada importacion, usa `vba dev . -Compilar`.
+Si la sincronizacion inicial falla, Excel queda abierto para revisar el problema.
+
 Antes de abrir un `.xlsm`, `vba dev .` comprueba que los nombres internos de sus
 hojas tengan un modulo guardado en el proyecto VBA. Si falta alguno, abre el libro
 con macros desactivadas, conserva el original en `excel/backup/`, deja que Excel
@@ -66,6 +72,7 @@ corruptos, libros cifrados o `.xlsb`.
 ```powershell
 vba dev .          # abre y vigila Excel existente
 vba dev . -Once    # sincroniza una vez y termina
+vba dev . -Compilar # exige compilacion antes de guardar cambios de VBA
 vba dev . -Clave "TU_CLAVE"  # introduce esta clave en el dialogo de Excel
 vba dev clave:TU_CLAVE .     # forma corta equivalente
 vba new .          # crea estructura, Ribbon inicial y abre Excel para dev
